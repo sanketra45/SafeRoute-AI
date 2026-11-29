@@ -3,7 +3,7 @@ import { parseBlackspotsResponse } from './blackspots.js'
 /**
  * SafeRoute AI — API Service
  * /api/* → Spring Boot (port 8080) via Vite proxy in development
- * /ml/*  → Python ML service (port 5001) via Vite proxy
+ * ML prediction, routing, and health requests go through Spring Boot /api.
  */
 
 // Production builds must receive the backend origin and add Spring Boot's /api
@@ -15,23 +15,11 @@ const API_BASE = configuredBackendUrl
   : import.meta.env.DEV
     ? 'http://localhost:8080/api'
     : 'https://saferoute-backend-uzx3.onrender.com/api'
-// Apply the same rule to the separately deployed Flask ML service.
-const configuredMlUrl = import.meta.env.VITE_ML_BASE_URL?.replace(/\/$/, '')
-const ML_BASE = configuredMlUrl
-  || (import.meta.env.DEV ? 'http://localhost:5001' : 'https://saferoute-ml-service.onrender.com')
-
 function springApiUrl(path) {
   if (!API_BASE) {
     throw new Error('Missing VITE_API_BASE_URL. Configure the deployed Spring Boot backend URL before building for production.')
   }
   return `${API_BASE}${path}`
-}
-
-function mlApiUrl(path) {
-  if (!ML_BASE) {
-    throw new Error('Missing VITE_ML_BASE_URL. Configure the deployed ML service URL before building for production.')
-  }
-  return `${ML_BASE}${path}`
 }
 
 // ─── Helpers ──────────────────────────────────────────────
@@ -50,6 +38,7 @@ function getToken() {
 }
 
 async function request(url, options = {}) {
+  const { timeoutMs = 15000, ...fetchOptions } = options
   const token = getToken()
   const headers = {
     'Content-Type': 'application/json',
@@ -58,18 +47,18 @@ async function request(url, options = {}) {
   }
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
   const timeoutId = controller
-    ? setTimeout(() => controller.abort(), options.timeoutMs || 15000)
+    ? setTimeout(() => controller.abort(), timeoutMs)
     : null
   let res
   try {
     res = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
       ...(controller ? { signal: controller.signal } : {}),
     })
   } catch (error) {
     if (controller?.signal.aborted) {
-      throw new Error(`Request timed out after ${options.timeoutMs || 15000}ms: ${url}`)
+      throw new Error(`Request timed out after ${timeoutMs}ms: ${url}`)
     }
     throw error
   } finally {
@@ -80,10 +69,14 @@ async function request(url, options = {}) {
     try {
       const json = JSON.parse(text)
       const msg = json?.error || json?.message || json?.detail || `HTTP ${res.status}`
-      throw new Error(msg)
+      const error = new Error(msg)
+      error.status = res.status
+      throw error
     } catch (parseErr) {
       if (parseErr instanceof SyntaxError) {
-        throw new Error(text || `HTTP ${res.status}`)
+        const error = new Error(text || `HTTP ${res.status}`)
+        error.status = res.status
+        throw error
       }
       throw parseErr
     }
@@ -119,18 +112,20 @@ export function logout() {
 // ─── Risk Prediction (ML service → /ml/predict-risk) ───────
 
 export async function predictRisk(params) {
-  return request(mlApiUrl('/predict-risk'), {
+  return request(springApiUrl('/predict-risk'), {
     method: 'POST',
     body: JSON.stringify(params),
+    timeoutMs: 45000,
   })
 }
 
 // ─── Route Planning (ML service → /ml/safe-route) ──────────
 
 export async function getSafeRoute(params) {
-  return request(mlApiUrl('/safe-route'), {
+  return request(springApiUrl('/safe-route'), {
     method: 'POST',
     body: JSON.stringify(params),
+    timeoutMs: 90000,
   })
 }
 
@@ -166,23 +161,13 @@ export async function getOsrmRoute(fromLat, fromLng, toLat, toLng) {
 
 export async function geocode(query, limit = 8) {
   const params = new URLSearchParams({ q: query, limit })
-  return request(mlApiUrl(`/geocode?${params}`))
+  return request(springApiUrl(`/ml/geocode?${params}`))
 }
 
 // ─── ML Health Check ────────────────────────────────────────
 
 export async function mlHealth() {
-  const health = await request(mlApiUrl('/health'))
-  if (health?.status !== 'ok') {
-    throw new Error('ML service did not report a healthy status')
-  }
-  return {
-    ...health,
-    serviceReachable: true,
-    // The Flask process can be alive while the graph is missing. Keep those
-    // states distinct so the navigator does not advertise an unusable A* router.
-    routingReady: health.routing_ready === true,
-  }
+  return request(springApiUrl('/ml/health'), { timeoutMs: 90000 })
 }
 
 // ─── Hazards (Spring Boot /api/hazards) ─────────────────────
@@ -202,7 +187,7 @@ export async function reportHazard({ latitude, longitude, hazardType, severity, 
 
 export async function getBlackspots(riskFilter = null) {
   const params = riskFilter ? `?risk=${riskFilter}` : ''
-  const payload = await request(mlApiUrl(`/blackspots${params}`))
+  const payload = await request(springApiUrl(`/ml/blackspots${params}`))
   return parseBlackspotsResponse(payload)
 }
 

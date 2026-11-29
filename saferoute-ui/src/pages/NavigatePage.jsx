@@ -321,7 +321,11 @@ export default function NavigatePage() {
   const [navigating, setNavigating] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  const [mlStatus, setMlStatus] = useState(null)
+  const [mlStatus, setMlStatus] = useState({
+    status: 'checking',
+    serviceReachable: null,
+    routingReady: false,
+  })
   const [isFallback, setIsFallback] = useState(false)
 
   const [safeRoute, setSafeRoute] = useState(null)
@@ -346,13 +350,39 @@ export default function NavigatePage() {
     getHotspots()
       .then(data => setHotspots(Array.isArray(data) ? data : []))
       .catch(() => setHotspots([]))
-    mlHealth()
-      .then(setMlStatus)
-      .catch(() => setMlStatus({ serviceReachable: false, routingReady: false }))
     getBlackspots()
       .then(setBlackspots)
       .catch(error => setBlackspotsError(error.message || 'Unable to load blackspots'))
       .finally(() => setBlackspotsLoading(false))
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    let retryTimer
+
+    const checkHealth = async () => {
+      try {
+        const status = await mlHealth()
+        if (!active) return
+        setMlStatus(status)
+        retryTimer = setTimeout(checkHealth, status.serviceReachable ? 60000 : 30000)
+      } catch (healthError) {
+        if (!active) return
+        setMlStatus({
+          status: 'unknown',
+          serviceReachable: null,
+          routingReady: false,
+          error: healthError.message || 'Backend health check failed.',
+        })
+        retryTimer = setTimeout(checkHealth, 30000)
+      }
+    }
+
+    checkHealth()
+    return () => {
+      active = false
+      clearTimeout(retryTimer)
+    }
   }, [])
 
   const nearbyHazards = useProximityAlerts(userPos, hotspots, 500)
@@ -435,11 +465,22 @@ export default function NavigatePage() {
         status: 'ok',
       })
     } catch (mlErr) {
-      setMlStatus({
-        serviceReachable: false,
-        routingReady: false,
-        status: 'unavailable',
-      })
+      if (mlErr.status === 503) {
+        setMlStatus({
+          status: 'offline',
+          serviceReachable: false,
+          routingReady: false,
+          error: mlErr.message,
+        })
+      } else if (!mlErr.status || mlErr.status >= 500) {
+        setMlStatus(current => ({
+          ...current,
+          status: 'unknown',
+          serviceReachable: null,
+          routingReady: false,
+          error: mlErr.message,
+        }))
+      }
       try {
         // 2. Fallback: OSRM with 2 distinct routes
         result = await getOsrmTwoRoutes(fromCoords.lat, fromCoords.lng, toCoords.lat, toCoords.lng)
@@ -575,15 +616,17 @@ export default function NavigatePage() {
                 ? 'Blackspots unavailable'
                 : `Blackspots (${blackspots.length})`}
           </button>
-          <div className="pulse-dot" style={{ background: mlStatus?.routingReady ? '#00e5a0' : '#ff9500' }} />
-          <span style={{ fontSize: 11, color: mlStatus?.routingReady ? 'var(--accent)' : '#ff9500' }}>
-            {mlStatus === null
-              ? 'Checking ML service…'
+          <div className="pulse-dot" style={{ background: mlStatus.routingReady ? '#00e5a0' : '#ff9500' }} />
+          <span style={{ fontSize: 11, color: mlStatus.routingReady ? 'var(--accent)' : '#ff9500' }}>
+            {mlStatus.status === 'checking'
+              ? 'ML Checking…'
               : mlStatus.routingReady
                 ? 'ML A* Router Online'
-                : mlStatus.serviceReachable
-                  ? 'ML Online — routing tiles unavailable; OSRM fallback'
-                  : 'ML Offline — OSRM Fallback'}
+                : mlStatus.serviceReachable === true
+                  ? 'ML Online — routing unavailable; OSRM fallback'
+                  : mlStatus.serviceReachable === false
+                    ? 'ML Offline — OSRM Fallback'
+                    : 'ML Status Unavailable — retrying'}
           </span>
         </div>
       </div>
@@ -632,15 +675,17 @@ export default function NavigatePage() {
         </div>
       )}
 
-      {mlStatus !== null && !mlStatus.routingReady && (
+      {(mlStatus.serviceReachable === false || mlStatus.serviceReachable === true && !mlStatus.routingReady) && (
         <div style={{
           background: 'rgba(255,149,0,0.07)', border: '1px solid rgba(255,149,0,0.3)',
           borderRadius: 10, padding: '10px 16px', marginBottom: 14,
           display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: '#ff9500',
         }}>
           <AlertTriangle size={14} />
-          <span><strong>ML Service Offline</strong> — Using OSRM routing as fallback.
-            Run <code style={{ fontSize: 10 }}>python ml_service.py</code> for AI risk-aware routes.</span>
+          <span>
+            <strong>{mlStatus.serviceReachable ? 'ML Routing Unavailable' : 'ML Service Offline'}</strong>
+            {' '}— OSRM fallback will be used. {mlStatus.error}
+          </span>
         </div>
       )}
 
