@@ -26,6 +26,14 @@ public class AppConfig {
         return new RestTemplate(requestFactory);
     }
 
+    @Bean("mlRestTemplate")
+    public RestTemplate mlRestTemplate() {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(10000);
+        requestFactory.setReadTimeout(90000);
+        return new RestTemplate(requestFactory);
+    }
+
     // CORS: explicit local and deployed frontend origins; credentials require
     // concrete origins rather than a wildcard.
     @Bean
