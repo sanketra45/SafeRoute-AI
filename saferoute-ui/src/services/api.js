@@ -12,10 +12,13 @@ import { parseBlackspotsResponse } from './blackspots.js'
 const configuredBackendUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '')
 const API_BASE = configuredBackendUrl
   ? `${configuredBackendUrl.replace(/\/api$/, '')}/api`
-  : import.meta.env.DEV ? 'http://localhost:8080/api' : null
+  : import.meta.env.DEV
+    ? 'http://localhost:8080/api'
+    : 'https://saferoute-backend-uzx3.onrender.com/api'
 // Apply the same rule to the separately deployed Flask ML service.
 const configuredMlUrl = import.meta.env.VITE_ML_BASE_URL?.replace(/\/$/, '')
-const ML_BASE = configuredMlUrl || (import.meta.env.DEV ? 'http://localhost:5001' : null)
+const ML_BASE = configuredMlUrl
+  || (import.meta.env.DEV ? 'http://localhost:5001' : 'https://saferoute-ml-service.onrender.com')
 
 function springApiUrl(path) {
   if (!API_BASE) {
@@ -53,7 +56,25 @@ async function request(url, options = {}) {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   }
-  const res = await fetch(url, { ...options, headers })
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), options.timeoutMs || 15000)
+    : null
+  let res
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      throw new Error(`Request timed out after ${options.timeoutMs || 15000}ms: ${url}`)
+    }
+    throw error
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
+  }
   if (!res.ok) {
     const text = await res.text()
     try {

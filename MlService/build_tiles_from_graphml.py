@@ -99,6 +99,12 @@ def _node_coordinates(node, key_names):
         return None
 
 
+def _compact_graphml_element(element):
+    """Remove whitespace-only lines introduced by source GraphML formatting."""
+    xml = ET.tostring(element, encoding="unicode")
+    return "\n".join(line.rstrip() for line in xml.splitlines() if line.strip())
+
+
 def _iter_graph_elements(target_tag):
     """Yield matching top-level GraphML elements while pruning parsed XML."""
     stack = []
@@ -218,7 +224,7 @@ def build_tiles(overwrite=False):
                 if tile_ids:
                     node_id = elem.attrib["id"]
                     node_tiles[node_id] = tile_ids
-                    node_xml = ET.tostring(elem, encoding="unicode")
+                    node_xml = _compact_graphml_element(elem)
                     for tile_id in tile_ids:
                         writers[tile_id].write(node_xml + "\n")
                         counts[tile_id]["nodes"] += 1
@@ -229,7 +235,7 @@ def build_tiles(overwrite=False):
             target_tiles = node_tiles.get(elem.attrib.get("target"), ())
             shared_tiles = set(source_tiles).intersection(target_tiles)
             if shared_tiles:
-                edge_xml = ET.tostring(elem, encoding="unicode")
+                edge_xml = _compact_graphml_element(elem)
                 for tile_id in shared_tiles:
                     writers[tile_id].write(edge_xml + "\n")
                     counts[tile_id]["edges"] += 1

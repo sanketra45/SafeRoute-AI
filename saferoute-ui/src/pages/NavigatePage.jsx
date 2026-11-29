@@ -429,8 +429,17 @@ export default function NavigatePage() {
       // The local graph may not cover every valid Nagpur location. Reject only
       // implausible snaps, then let the existing full-coverage OSRM fallback try.
       validateRouteEndpoints(result, fromCoords, toCoords)
+      setMlStatus({
+        serviceReachable: true,
+        routingReady: true,
+        status: 'ok',
+      })
     } catch (mlErr) {
-      setMlOnline(false)
+      setMlStatus({
+        serviceReachable: false,
+        routingReady: false,
+        status: 'unavailable',
+      })
       try {
         // 2. Fallback: OSRM with 2 distinct routes
         result = await getOsrmTwoRoutes(fromCoords.lat, fromCoords.lng, toCoords.lat, toCoords.lng)
