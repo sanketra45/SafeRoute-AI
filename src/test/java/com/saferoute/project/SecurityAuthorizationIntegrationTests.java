@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.saferoute.project.model.User;
 import com.saferoute.project.repository.UserRepository;
+import com.saferoute.project.service.MlService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.List;
 
@@ -23,6 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:saferoute-test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL",
@@ -44,6 +47,9 @@ class SecurityAuthorizationIntegrationTests {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @MockitoBean
+    private MlService mlService;
 
     @BeforeEach
     void cleanUsers() {
@@ -104,6 +110,31 @@ class SecurityAuthorizationIntegrationTests {
 
         mockMvc.perform(get("/api/admin/stats").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void publicMapCanLoadBlackspotsWithoutAnAuthenticationToken() throws Exception {
+        when(mlService.getBlackspots(null)).thenReturn(objectMapper.createArrayNode());
+
+        mockMvc.perform(get("/api/ml/blackspots"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    void publicMlHealthAndGeocodeEndpointsDoNotRequireAuthentication() throws Exception {
+        when(mlService.health()).thenReturn(java.util.Map.of(
+                "status", "ok",
+                "serviceReachable", true,
+                "routingReady", true));
+        when(mlService.geocode("", 8)).thenReturn(objectMapper.createArrayNode());
+
+        mockMvc.perform(get("/api/ml/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.routingReady").value(true));
+        mockMvc.perform(get("/api/ml/geocode"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
     }
 
     @Test

@@ -48,6 +48,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
                         // Public read for hazards (map display)
                         .requestMatchers(HttpMethod.GET, "/api/hazards").permitAll()
+                        // Public ML read endpoints power the map and location search.
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/ml/health", "/api/ml/blackspots", "/api/ml/geocode").permitAll()
                         // External service proxies
                         .requestMatchers("/api/weather", "/api/traffic").permitAll()
                         // H2 console (dev only)
